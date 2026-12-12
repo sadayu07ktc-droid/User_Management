@@ -176,6 +176,10 @@
   .trg input{accent-color:var(--pine)}
   .trg label:has(input:checked){border-color:var(--pine);background:#EAF5EE}
   .vac.on{border-color:var(--pine);color:var(--pine);background:#EAF5EE}
+  .lmbadge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;margin:6px 0 0 4px;color:#8a5a0b;background:#fef0d9}
+  .lmpk{display:flex;flex-wrap:wrap;gap:6px;max-height:210px;overflow:auto;margin-top:8px;padding:2px}
+  .lmpk .vac small{color:var(--ink-soft);font-weight:500;font-family:'IBM Plex Mono',monospace}
+  .lmsel{font-size:12.5px;color:var(--ink-soft);margin-top:6px}
   .vac-l{display:flex;flex-wrap:wrap;gap:6px;max-height:132px;overflow-y:auto}
   .vac{font-family:inherit;font-size:12.5px;font-weight:600;color:var(--ink);background:var(--surface-2);border:1px solid var(--line-strong);border-radius:8px;padding:5px 10px;cursor:pointer;display:inline-flex;align-items:baseline;gap:6px}
   .vac:hover{border-color:var(--pine);color:var(--pine)}
@@ -493,7 +497,7 @@ function render(){
         ${r==='Driver'&&plateIssue(u)?`<div class="pwarn" title="${esc(plateIssue(u))}">⚠️ ${esc(plateIssue(u))}</div>`:''}
         ${r==='Driver'&&EXIT_HINTS[u.uid]!=null?`<div class="xhint">📋 ฐานพนักงาน MySSB: ออกจากงานแล้ว${EXIT_HINTS[u.uid]?' ('+esc(thDate(EXIT_HINTS[u.uid]))+')':''}<button class="mini rs" type="button" onclick="resignDriver('${esc(u.uid)}')">🚪 ตั้งเป็นลาออก</button></div>`:''}
         ${r==='Ramp'&&u.rampCode?rampLocLine(u):''}
-        <span class="rbadge" style="background:${cv(rc.bg)};color:${cv(rc.c)}"><span class="pip" style="background:${cv(rc.c)}"></span>${rc.label}</span>${r==='Driver'?`<span class="gbadge" style="color:${GROUPS[groupOf(u)].c}">${GROUPS[groupOf(u)].label}</span>`:''}${r==='Admin'?typeBadge(u):''}
+        <span class="rbadge" style="background:${cv(rc.bg)};color:${cv(rc.c)}"><span class="pip" style="background:${cv(rc.c)}"></span>${rc.label}</span>${r==='Driver'?`<span class="gbadge" style="color:${GROUPS[groupOf(u)].c}">${GROUPS[groupOf(u)].label}</span>`:''}${r==='Driver'?limBadge(u):''}${r==='Admin'?typeBadge(u):''}
         ${r==='Owner'?`<a class="golink" href="/SSB-SMART-SUPPLY-DASHBOARD/garden.html?uid=${encodeURIComponent(u.uid)}">🌳 ดูข้อมูลสวน ›</a>`:''}
         ${r==='Admin'?`<a class="golink" href="/SSB-SMART-SUPPLY-DASHBOARD/admins.html">🔑 ตั้งค่าสิทธิ์ ›</a>`:''}
         <div class="uid mono">${esc(u.uid||'')}</div>
@@ -513,6 +517,7 @@ function render(){
 function cardActs(u, r){
   const b = [
     r==='Driver' ? `<button class="mini edit" type="button" onclick="openEditDriver('${esc(u.uid)}')">✏️ แก้ไข</button>` : '',
+    r==='Driver'&&groupOf(u)==='ไร่'&&LIM_OK ? `<button class="mini edit" type="button" onclick="openDriverLimits('${esc(u.uid)}')" title="งานแบบไหนส่งถึงคนขับคนนี้">🎯 การรับงาน</button>` : '',
     r==='Ramp'&&u.rampCode ? `<button class="mini edit" type="button" onclick="openRampLoc('${esc(u.uid)}')">📍 แก้พิกัด</button>` : '',
     r==='Driver'&&IS_DEV ? `<button class="mini edit" type="button" onclick="openTransfer('${esc(u.uid)}')" title="เฉพาะ DEV · ใส่ PIN">🔀 โอนแผนก</button>` : '',
     r==='Driver'&&IS_DEV&&EXIT_HINTS[u.uid]==null ? `<button class="mini rs" type="button" onclick="resignDriver('${esc(u.uid)}')" title="เฉพาะ DEV · ใส่ PIN">🚪 ลาออก</button>` : ''
@@ -910,6 +915,84 @@ async function loadExitHints(){
     render();
   }catch(e){ console.warn('ป้าย MySSB โหลดไม่ได้', e); }
 }
+/* ═════════ 🎯 การรับงานของคนขับไร่ (Edge user-admin driverLimits / setDriverLimits · คุณน้อง 12 ธ.ค. 69) ═════════
+ * ปกติ = ได้การ์ดกระจายงานทุกงาน · 🏭 แค่งานในโรงงาน = ไม่ได้งานสวน/ลาน (ได้เฉพาะประเภท อื่นๆ) · 📍 เฉพาะจุดรับ = ได้เฉพาะงานที่รับจากจุดที่เลือก
+ * มีผลกับการ์ด LINE กระจายงาน + หน้างานว่างใกล้คุณ + กดรับงานเอง · แอดมินมอบหมายตรงยังได้ทุกงาน */
+let DRV_LIM = {}, PICKUPS = [], LIM_OK = false, _limAsked = false;
+async function loadDriverLimits(force){
+  if((_limAsked && !force) || !USERS.some(u=>u.role==='Driver')) return;
+  _limAsked = true;
+  try{
+    const res = await fetch(USER_ADMIN_URL,{ method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({ action:'driverLimits', userId:MY_UID }) });
+    const r = JSON.parse(await res.text());
+    if(!r || !r.ok){ console.warn('การรับงาน:', r && r.error); return; }
+    DRV_LIM = r.limits || {}; PICKUPS = r.pickups || []; LIM_OK = true;
+    render();
+  }catch(e){ console.warn('การรับงาน โหลดไม่ได้', e); }
+}
+const pickName = c => { const p = PICKUPS.find(x=>x.code===c); return p ? p.name : c; };
+function limBadge(u){
+  const l = DRV_LIM[u.uid]; if(!l) return '';
+  if(l.factoryOnly) return `<span class="lmbadge" title="ไม่ส่งงานสวน/ลาน · ได้เฉพาะงานประเภท อื่นๆ">🏭 แค่งานในโรงงาน</span>`;
+  if(l.onlyPickups && l.onlyPickups.length){ const n = l.onlyPickups.map(pickName); return `<span class="lmbadge" title="${esc(l.onlyPickups.map((c,i)=>c+' '+n[i]).join('\n'))}">📍 เฉพาะ ${esc(n.length>2 ? n.slice(0,2).join(', ')+' +'+(n.length-2) : n.join(', '))}</span>`; }
+  return '';
+}
+function openDriverLimits(uid){
+  const u = USERS.find(x=>x.uid===uid); if(!u) return;
+  const cur = DRV_LIM[uid] || { factoryOnly:false, onlyPickups:[] };
+  const sel = new Set(cur.onlyPickups||[]);
+  let mode = cur.factoryOnly ? 'factory' : (sel.size ? 'pick' : 'all');
+  const html = `<div class="fg">
+    <div class="fd full"><label>งานที่ส่งถึงคนขับคนนี้</label>
+      <div class="trg" style="flex-direction:column;align-items:stretch">
+        <label><input type="radio" name="lmMode" value="all" ${mode==='all'?'checked':''}> 🌴 ทุกงาน (ปกติ)</label>
+        <label><input type="radio" name="lmMode" value="factory" ${mode==='factory'?'checked':''}> 🏭 แค่งานในโรงงาน — ไม่รับงานสวน/ลาน (ได้เฉพาะงานประเภท อื่นๆ)</label>
+        <label><input type="radio" name="lmMode" value="pick" ${mode==='pick'?'checked':''}> 📍 เฉพาะจุดรับที่เลือก</label>
+      </div></div>
+    <div class="fd full" id="lmPickBox" hidden><label for="lmQ">เลือกจุดรับ (กดได้หลายจุด)</label>
+      <input id="lmQ" type="search" autocomplete="off" placeholder="ค้นชื่อลาน/สวน หรือรหัส เช่น คลองหาด, LT-005">
+      <div class="lmpk" id="lmList"></div><div class="lmsel" id="lmSel"></div></div>
+    <div class="full"><div class="msg" style="font-size:12.5px;color:var(--ink-soft);line-height:1.6">มีผลกับ: การ์ดกระจายงานใน LINE · หน้า "งานว่างใกล้คุณ" · การกดรับงานเอง<br>แอดมินยังมอบหมายงานไหนให้ก็ได้ตามปกติ · ไม่ส่ง LINE แจ้งคนขับ</div></div>
+  </div>`;
+  return modal({ icon:'🎯', title:'การรับงาน · '+(u.name||'คนขับ'), sub:(u.code||'')+' · คนขับกลุ่มไร่', html, actions:[
+    {text:'ยกเลิก', val:null, cls:'ghost'},
+    {text:'บันทึก', val:true, cls:'pri', before:(ov,btn)=>saveDriverLimits(ov,btn,u)}
+  ], onOpen:ov=>{
+    const $=id=>ov.querySelector('#'+id);
+    const draw=()=>{
+      const q = ($('lmQ').value||'').trim().toLowerCase();
+      const list = PICKUPS.filter(p=>sel.has(p.code) || !q || (p.code+' '+p.name).toLowerCase().includes(q));
+      $('lmList').innerHTML = list.length ? list.map(p=>`<button type="button" class="vac ${sel.has(p.code)?'on':''}" data-c="${esc(p.code)}">${sel.has(p.code)?'✓ ':''}${esc(p.name)} <small>${esc(p.code)}</small></button>`).join('') : '<span class="lmsel">ไม่พบจุดรับ</span>';
+      $('lmSel').innerHTML = sel.size ? 'เลือกแล้ว '+sel.size+' จุด: <b>'+[...sel].map(c=>esc(pickName(c))).join(', ')+'</b>' : 'ยังไม่ได้เลือกจุดรับ';
+    };
+    const sync=()=>{ mode = (ov.querySelector('input[name=lmMode]:checked')||{}).value||'all'; $('lmPickBox').hidden = mode!=='pick'; };
+    ov.querySelectorAll('input[name=lmMode]').forEach(x=>x.addEventListener('change',sync));
+    $('lmQ').addEventListener('input',draw);
+    $('lmList').addEventListener('click',e=>{ const b=e.target.closest('[data-c]'); if(!b) return; const c=b.dataset.c; sel.has(c)?sel.delete(c):sel.add(c); draw(); });
+    ov._lmGet = ()=>({ factoryOnly: mode==='factory', onlyPickups: mode==='pick' ? [...sel] : [] });
+    sync(); draw();
+  }});
+}
+async function saveDriverLimits(ov, btn, u){
+  const v = ov._lmGet();
+  if((ov.querySelector('input[name=lmMode]:checked')||{}).value==='pick' && !v.onlyPickups.length){ toast('เลือกจุดรับอย่างน้อย 1 จุด', true); return false; }
+  ov.dataset.lock='1'; busy(btn,true,'กำลังบันทึก');
+  let r;
+  try{
+    const res = await fetch(USER_ADMIN_URL,{ method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({ action:'setDriverLimits', userId:MY_UID, targetUid:u.uid, factoryOnly:v.factoryOnly, onlyPickups:v.onlyPickups }) });
+    r = JSON.parse(await res.text());
+  }catch(e){ r = { ok:false, unsure:true }; }
+  busy(btn,false); delete ov.dataset.lock;
+  if(r && r.ok){
+    if(r.factoryOnly || (r.onlyPickups||[]).length) DRV_LIM[u.uid] = { factoryOnly:!!r.factoryOnly, onlyPickups:r.onlyPickups||[] }; else delete DRV_LIM[u.uid];
+    toast(r.unchanged ? 'ไม่มีอะไรเปลี่ยน' : '✅ '+r.name+' · '+(r.factoryOnly ? 'แค่งานในโรงงาน' : (r.onlyPickups||[]).length ? 'เฉพาะ '+r.onlyPickups.map(pickName).join(', ') : 'รับทุกงาน'));
+    render(); return true;
+  }
+  if(r && r.unsure){ toast('ไม่แน่ใจว่าบันทึกสำเร็จ — กำลังโหลดมาตรวจ', true); loadDriverLimits(true); return true; }
+  toast((r && r.error) || 'บันทึกไม่สำเร็จ', true); return false;
+}
+
 async function saveEditDriver(ov, btn, u){
   const $=id=>ov.querySelector('#'+id);
   ov.querySelectorAll('.bad').forEach(x=>x.classList.remove('bad'));
@@ -1268,6 +1351,7 @@ async function loadUsers(){
   showDevTools();
   render();
   loadExitHints();   // 🚪 ป้ายแนะนำจาก MySSB (ไม่รอ)
+  loadDriverLimits();   // 🎯 การรับงานคนขับไร่ (ไม่รอ)
 }
 
 async function bootstrap(){
